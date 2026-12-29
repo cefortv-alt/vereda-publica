@@ -3412,7 +3412,8 @@ function signOutCloud(){
     // visitante — impede que o progresso dessa conta continue exibido/editável no aparelho
     // depois do logout (ex.: outra pessoa loga em seguida no mesmo celular).
     currentStoreKey = STORE_KEY;
-    state = readStateFromStorage(STORE_KEY);
+    courseCloudReady = false;
+    state = adoptLocalDesktopProgress(readStateFromStorage(STORE_KEY));
     render();
   });
 }
@@ -3429,7 +3430,8 @@ async function hydrateFromCloud(user){
   let heartsNeedsCloudFix = false;
   if (isAccountSwitch) {
     currentStoreKey = STORE_KEY + "::" + user.id;
-    state = readStateFromStorage(currentStoreKey);
+    state = adoptLocalDesktopProgress(readStateFromStorage(currentStoreKey));
+    courseCloudReady = false;
   }
   try {
     const [{ data: profile }, { data: progressRows }] = await Promise.all([
@@ -3499,6 +3501,11 @@ async function hydrateFromCloud(user){
       if (profile.craseando_best != null) state.craseandoBest = profile.craseando_best;
       if (profile.craseando_plays != null) state.craseandoPlays = profile.craseando_plays;
       if (profile.skips_purchased != null) state.skipsPurchased = profile.skips_purchased;
+      if (profile.course_progress !== undefined) {
+        state.courseProgress = mergeCourseProgress(state.courseProgress, profile.course_progress);
+        courseCloudReady = true;
+        setTimeout(pushToCloudDebounced, 0); // envia o resultado da junção
+      }
     }
     if (progressRows) {
       progressRows.forEach(row => {
@@ -3558,6 +3565,11 @@ function pushToCloudNow(){
       sb.from("profiles").upsert(fallbackRow).then(({ error: err2 }) => { if (err2) console.error("sync profile", err2); });
     }
   });
+  // Envio separado: se a coluna ainda não existir, não afeta o restante do perfil.
+  if (courseCloudReady) {
+    sb.from("profiles").update({ course_progress: state.courseProgress || {} }).eq("id", cloudUser.id)
+      .then(({ error }) => { if (error) console.error("sync cursos", error); });
+  }
   TRILHAS.forEach(t => {
     const lg = state.leagues[t.id];
     if (!lg) return;
@@ -4455,6 +4467,47 @@ const PLATFORM = (function(){
 })();
 const IS_ANDROID = PLATFORM.android;
 const IS_MOBILE = PLATFORM.mobile;
+
+/* ================= PROGRESSO DOS CURSOS NA NUVEM =================
+   courseProgress passa a sincronizar (coluna profiles.course_progress). Como o progresso viaja
+   entre aparelhos, a avaliação feita em computador é marcada (finalExamDesktop/modulesDesktop),
+   e só essa marca habilita um novo pedido de certificado. */
+function adoptLocalDesktopProgress(s){
+  // Uma única vez: antes da sincronização, todo progresso salvo num computador foi feito nele.
+  if (IS_MOBILE || !s || s.courseDesktopMigrated) return s;
+  Object.keys(s.courseProgress || {}).forEach(id => {
+    const p = s.courseProgress[id];
+    if (p.finalExamPassed) p.finalExamDesktop = true;
+    Object.keys(p.modulesDone || {}).forEach(n => { p.modulesDesktop = p.modulesDesktop || {}; p.modulesDesktop[n] = true; });
+  });
+  s.courseDesktopMigrated = true;
+  return s;
+}
+adoptLocalDesktopProgress(state);
+function mergeCourseProgress(local, cloud){
+  const out = Object.assign({}, local || {});
+  Object.keys(cloud || {}).forEach(id => {
+    const c = cloud[id] || {}, l = out[id];
+    if (!l) { out[id] = c; return; }
+    const m = Object.assign({}, c, l);
+    m.modulesDone = Object.assign({}, c.modulesDone, l.modulesDone);
+    m.modulesDesktop = Object.assign({}, c.modulesDesktop, l.modulesDesktop);
+    m.moduloAttempts = Object.assign({}, c.moduloAttempts);
+    Object.keys(l.moduloAttempts || {}).forEach(n => { m.moduloAttempts[n] = Math.max(l.moduloAttempts[n] || 0, m.moduloAttempts[n] || 0); });
+    ["finalExamPassed","finalExamDesktop","certIssued","ementaSeen"].forEach(k => { if (l[k] || c[k]) m[k] = true; });
+    if (l.finalExamAttempts || c.finalExamAttempts) m.finalExamAttempts = Math.max(l.finalExamAttempts || 0, c.finalExamAttempts || 0);
+    // a data de emissão mais antiga define o código do certificado
+    if (l.certIssuedAt || c.certIssuedAt) m.certIssuedAt = Math.min(l.certIssuedAt || Infinity, c.certIssuedAt || Infinity);
+    out[id] = m;
+  });
+  return out;
+}
+function courseDoneOnDesktop(course, prog){
+  if (course.avaliacaoFinal) return !!prog.finalExamDesktop;
+  const done = Object.keys(prog.modulesDone || {});
+  return done.length > 0 && done.every(n => prog.modulesDesktop && prog.modulesDesktop[n]);
+}
+let courseCloudReady = false; // só envia à nuvem depois de ter lido o que já estava lá
 
 /* ================= LOJA DE XP (Pix, confirmação manual) =================
    Pagamento simples: o aluno vê a chave/QR Pix, faz o pagamento por fora do app e toca em
@@ -6976,6 +7029,8 @@ function renderCourseMenu(){
         '<button class="btn" id="courseCertBtn" data-cert="retry" style="width:100%;margin-top:8px;">Tentar novamente</button>';
     } else if (crow === undefined) {
       certBlock = '<div class="footer-note">Verificando o status do seu certificado…</div>';
+    } else if (!courseDoneOnDesktop(course, prog)) {
+      certBlock = '<div class="footer-note">Para emitir o certificado, faça a avaliação final neste computador.</div>';
     } else {
       certBlock = '<button class="btn primary" id="courseCertBtn" data-cert="request" style="width:100%;">🏆 Emitir certificado — '+CERT_PRICE+'</button>';
     }
@@ -9381,7 +9436,7 @@ function certVerifyUrl(code){
   return location.origin + "/validar.html?c=" + encodeURIComponent(code);
 }
 function renderCourseCertPay(){
-  if (IS_MOBILE) { currentScreen = "courseMenu"; renderCourseMenu(); return; }
+  if (IS_MOBILE || (COURSE_BY_ID[activeCourseId] && !courseDoneOnDesktop(COURSE_BY_ID[activeCourseId], courseProgressFor(activeCourseId)))) { currentScreen = "courseMenu"; renderCourseMenu(); return; }
   const course = COURSE_BY_ID[activeCourseId];
   if (!course) { currentScreen = "courseHub"; render(); return; }
   let html = renderTopbar();
@@ -9722,6 +9777,7 @@ function finishCourseModulo(){
     if (passed) {
       const alreadyPassed = !!prog.finalExamPassed;
       prog.finalExamPassed = true;
+      if (!IS_MOBILE) prog.finalExamDesktop = true;
       if (!alreadyPassed) { addXP(60, xpTrilha, false); bumpStreak(); }
     }
     saveState();
@@ -9734,6 +9790,7 @@ function finishCourseModulo(){
     if (passed) {
       const alreadyDone = !!prog.modulesDone[modNum];
       prog.modulesDone[modNum] = true;
+      if (!IS_MOBILE) { prog.modulesDesktop = prog.modulesDesktop || {}; prog.modulesDesktop[modNum] = true; }
       if (!alreadyDone) { addXP(40, xpTrilha, false); bumpStreak(); }
     }
     saveState();
