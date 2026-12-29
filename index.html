@@ -4440,6 +4440,22 @@ function downloadSimuladoPdf(){
   doc.save(fname);
 }
 
+/* ================= PLATAFORMA =================
+   Android (app da Play Store ou navegador) é só treinamento: sem compras e sem certificado.
+   A emissão do certificado é feita somente por computador. */
+const PLATFORM = (function(){
+  try {
+    const ua = (navigator && navigator.userAgent) || "";
+    const touch = (navigator && navigator.maxTouchPoints) || 0;
+    const ref = (typeof document !== "undefined" && document.referrer) || "";
+    const android = /android/i.test(ua) || String(ref).indexOf("android-app://") === 0 || (/X11; Linux/.test(ua) && touch > 1);
+    const mobile = android || /iphone|ipad|ipod|mobile/i.test(ua) || (/Macintosh/.test(ua) && touch > 1);
+    return { android: android, mobile: mobile };
+  } catch (e) { return { android: false, mobile: false }; }
+})();
+const IS_ANDROID = PLATFORM.android;
+const IS_MOBILE = PLATFORM.mobile;
+
 /* ================= LOJA DE XP (Pix, confirmação manual) =================
    Pagamento simples: o aluno vê a chave/QR Pix, faz o pagamento por fora do app e toca em
    "Já fiz o Pix" — isso apenas registra um pedido pendente (tabela xp_purchases no Supabase),
@@ -4679,9 +4695,9 @@ function renderTopbar(){
     '<div class="brand"><div class="name">'+(cloudUser ? cloudUser.name : 'Vereda Pública')+'</div></div>' +
     '<div class="stats">' +
       '<div class="stat streak">'+flameIcon()+'<span class="mono">'+state.streak+'</span></div>' +
-      '<button class="stat hearts" id="livesBuyBtn" title="Comprar vidas" aria-label="Comprar vidas" style="border:none;background:none;cursor:pointer;">'+heartsIcon(true)+'<span class="mono">'+state.hearts+'</span></button>' +
+      '<button class="stat hearts" id="livesBuyBtn" title="'+(IS_ANDROID?'Vidas':'Comprar vidas')+'" aria-label="'+(IS_ANDROID?'Vidas':'Comprar vidas')+'" style="border:none;background:none;cursor:pointer;">'+heartsIcon(true)+'<span class="mono">'+state.hearts+'</span></button>' +
       '<button class="stat skips" id="skipsInfoBtn" title="Pulos disponíveis" aria-label="Pulos disponíveis" style="border:none;background:none;cursor:pointer;">'+rabbitIcon()+'<span class="mono">'+skipsAvailable()+'</span></button>' +
-      '<button class="stat xp" id="xpBuyBtn" title="Comprar XP" aria-label="Comprar XP" style="border:none;background:none;cursor:pointer;">'+coinIcon()+'<span class="mono">'+state.xp+'</span></button>' +
+      '<button class="stat xp" id="xpBuyBtn" title="'+(IS_ANDROID?'XP':'Comprar XP')+'" aria-label="'+(IS_ANDROID?'XP':'Comprar XP')+'" style="border:none;background:none;cursor:pointer;">'+coinIcon()+'<span class="mono">'+state.xp+'</span></button>' +
       '<button class="theme-btn" id="themeBtn" title="Alternar tema" aria-label="Alternar tema">◐</button>' +
       (sb ? renderAccountChip() : '') +
     '</div>' +
@@ -4708,13 +4724,13 @@ function attachTopbarListeners(){
   const acBtn = document.getElementById("accountBtn");
   if (acBtn) acBtn.addEventListener("click", () => { cloudUser ? signOutCloud() : signInWithGoogle(); });
   const xpBuyBtn = document.getElementById("xpBuyBtn");
-  if (xpBuyBtn) xpBuyBtn.addEventListener("click", () => { xpStoreSelected = null; xpStoreRequestSent = false; xpStoreTab = "xp"; currentScreen = "xpstore"; render(); });
+  if (xpBuyBtn && !IS_ANDROID) xpBuyBtn.addEventListener("click", () => { xpStoreSelected = null; xpStoreRequestSent = false; xpStoreTab = "xp"; currentScreen = "xpstore"; render(); });
   const livesBuyBtn = document.getElementById("livesBuyBtn");
-  if (livesBuyBtn) livesBuyBtn.addEventListener("click", () => { xpStoreSelected = null; xpStoreRequestSent = false; xpStoreTab = "vidas"; currentScreen = "xpstore"; render(); });
+  if (livesBuyBtn && !IS_ANDROID) livesBuyBtn.addEventListener("click", () => { xpStoreSelected = null; xpStoreRequestSent = false; xpStoreTab = "vidas"; currentScreen = "xpstore"; render(); });
   const skipsInfoBtn = document.getElementById("skipsInfoBtn");
   if (skipsInfoBtn) skipsInfoBtn.addEventListener("click", () => {
     const n = skipsAvailable();
-    if (skipsEarnedFree() >= FREE_SKIP_CAP) {
+    if (!IS_ANDROID && skipsEarnedFree() >= FREE_SKIP_CAP) {
       xpStoreSelected = null; xpStoreRequestSent = false; xpStoreTab = "pulos"; currentScreen = "xpstore"; render();
       return;
     }
@@ -4875,7 +4891,7 @@ function renderLoginGate(){
         '<li><span class="ico">🧭</span><span>Duas trilhas de estudo com milhares de questões: Concursos Públicos (mais de 40 disciplinas) e RPPS (mais de 15 disciplinas).</span></li>' +
         '<li><span class="ico">🎮</span><span>Minijogos de vocabulário e revisão (sinônimos/antônimos, forca, crase) para tornar o estudo mais leve.</span></li>' +
         '<li><span class="ico">📝</span><span>Simulados cronometrados nas condições da prova real, com resultado detalhado e PDF de revisão.</span></li>' +
-        '<li><span class="ico">🎓</span><span>Curso gamificado de Qualificação Continuada, com certificado ao final, dentro da trilha RPPS.</span></li>' +
+        '<li><span class="ico">🎓</span><span>Curso gamificado de Qualificação Continuada'+(IS_MOBILE?'':', com certificado ao final')+', dentro da trilha RPPS.</span></li>' +
         '<li><span class="ico">🏆</span><span>XP, sequência de dias de estudo e liga semanal entre usuários para manter a constância.</span></li>' +
       '</ul>' +
       '<button type="button" id="lgDemoBtn" class="btn" style="width:100%;margin-top:6px;">🎯 Experimente uma amostra grátis (sem cadastro)</button>' +
@@ -5128,7 +5144,7 @@ function renderHome(){
     '<h1 class="display">'+trilha.heroTitle+'</h1>' +
     '<p>'+completedCount()+' de '+totalLessons()+' lições concluídas</p>' +
     (hasTrilhaMedal(state.activeTrilha) ? '<div class="bonus-badge">🏅 Trilha concluída — modo revisão ativo, continue ganhando XP!</div>' : '') +
-    (mySkips > 0 ? '<div class="bonus-badge skip-badge">🔓 Você tem '+mySkips+' pulo'+(mySkips===1?'':'s')+' — toque em qualquer bloco trancado para acessá-lo direto (a cada '+SKIP_XP_STEP+' XP você ganha +'+SKIP_CREDITS_PER_STEP+')</div>' : '<button type="button" id="skipPromoBtn" class="bonus-badge skip-badge" style="border:none;text-align:left;cursor:pointer;">🔓 A cada '+SKIP_XP_STEP+' XP você ganha '+SKIP_CREDITS_PER_STEP+' pulos grátis para destravar qualquer bloco — ou toque aqui para comprar XP extra via Pix</button>') +
+    (mySkips > 0 ? '<div class="bonus-badge skip-badge">🔓 Você tem '+mySkips+' pulo'+(mySkips===1?'':'s')+' — toque em qualquer bloco trancado para acessá-lo direto (a cada '+SKIP_XP_STEP+' XP você ganha +'+SKIP_CREDITS_PER_STEP+')</div>' : '<button type="button" id="skipPromoBtn" class="bonus-badge skip-badge" style="border:none;text-align:left;cursor:pointer;">🔓 A cada '+SKIP_XP_STEP+' XP você ganha '+SKIP_CREDITS_PER_STEP+' pulos grátis para destravar qualquer bloco'+(IS_ANDROID?'':' — ou toque aqui para comprar XP extra via Pix')+'</button>') +
   '</div>';
 
   if (state.activeTrilha === "rpps") {
@@ -5184,7 +5200,7 @@ function renderHome(){
     render();
   });
   const skipPromoBtn = document.getElementById("skipPromoBtn");
-  if (skipPromoBtn) skipPromoBtn.addEventListener("click", () => { xpStoreSelected = null; xpStoreRequestSent = false; xpStoreTab = "xp"; currentScreen = "xpstore"; render(); });
+  if (skipPromoBtn && !IS_ANDROID) skipPromoBtn.addEventListener("click", () => { xpStoreSelected = null; xpStoreRequestSent = false; xpStoreTab = "xp"; currentScreen = "xpstore"; render(); });
   const openBookBtn = document.getElementById("openBookBtn");
   if (openBookBtn) openBookBtn.addEventListener("click", () => { currentScreen = "livro"; render(); });
   const openCourseBtn = document.getElementById("openCourseBtn");
@@ -5412,7 +5428,7 @@ function renderOnboardingScreen(){
 
       '<div class="texto-bloco-body" style="margin-bottom:16px;">' +
         '<b>'+iconInline(heartsIcon(true),'var(--brick)')+' Vidas, '+iconInline(coinIcon(),'var(--gold-deep)')+' XP e '+iconInline(rabbitIcon(),'var(--green)')+' Pulos</b><br><br>' +
-        'Você começa com '+MAX_HEARTS+' vidas. Cada resposta errada custa 1 vida. Ficando sem vidas, é preciso aguardar '+Math.round(HEARTS_COOLDOWN_MS/60000)+' minutos (ou comprar mais na loja) para continuar.<br><br>' +
+        'Você começa com '+MAX_HEARTS+' vidas. Cada resposta errada custa 1 vida. Ficando sem vidas, é preciso aguardar '+Math.round(HEARTS_COOLDOWN_MS/60000)+' minutos'+(IS_ANDROID?'':' (ou comprar mais na loja)')+' para continuar.<br><br>' +
         'Cada resposta correta te dá XP. O XP acumulado mede seu progresso geral e libera benefícios.<br><br>' +
         'Todo aluno começa com <b>'+SKIP_INITIAL_CREDITS+' pulos</b> ('+iconInline(rabbitIcon(),'var(--green)')+'), e a cada '+SKIP_XP_STEP+' XP conquistados você ganha +'+SKIP_CREDITS_PER_STEP+' pulos. Use um pulo para acessar qualquer bloco trancado fora da ordem normal.' +
       '</div>' +
@@ -5542,6 +5558,7 @@ function renderBoletim(){
 function clearSpeedTimer(){ if (speedTimerId) { clearInterval(speedTimerId); speedTimerId = null; } }
 
 function renderXpStoreScreen(){
+  if (IS_ANDROID) { currentScreen = "home"; renderHome(); return; }
   let html = renderTopbar();
   html += '<div class="hero">' +
     '<div class="eyebrow">🪙 Loja</div>' +
@@ -6879,7 +6896,7 @@ function renderCourseEmenta(){
     course.modulos.forEach(m => { html += '<li style="margin-bottom:4px;">'+m.preview+'</li>'; });
     html += '</ol>';
   }
-  if (course.avaliacaoFinal) html += '<p><strong>Avaliação final:</strong> '+course.avaliacaoFinal.length+' questões, obrigatória para a emissão do certificado (mínimo de '+Math.round((course.avaliacaoFinalMinPct||course.checkpointMinPct)*100)+'% de acertos).</p>';
+  if (course.avaliacaoFinal) html += '<p><strong>Avaliação final:</strong> '+course.avaliacaoFinal.length+' questões, obrigatória para '+(IS_MOBILE?'concluir o curso':'a emissão do certificado')+' (mínimo de '+Math.round((course.avaliacaoFinalMinPct||course.checkpointMinPct)*100)+'% de acertos).</p>';
   if (em.metodologia) html += '<p><strong>Como funciona:</strong> '+em.metodologia+'</p>';
   html += '<p><strong>Carga horária:</strong> '+course.cargaHoraria+' horas.</p>';
   html += '</div>';
@@ -6932,12 +6949,14 @@ function renderCourseMenu(){
     const passed = !!prog.finalExamPassed;
     html += '<div class="unit-banner course-final-card" id="courseFinalExamCard" style="width:calc(100% - 36px);cursor:pointer;">' +
       '<div><div class="u-title">'+(passed?'':'📝 ')+'Avaliação final</div>' +
-      '<div class="u-sub" style="white-space:normal;">'+course.avaliacaoFinal.length+' questões · mínimo de '+Math.round((course.avaliacaoFinalMinPct||course.checkpointMinPct)*100)+'%'+(passed?'':' · obrigatória para o certificado')+'</div>'+courseModCompleteStampHtml(passed)+'</div>' +
+      '<div class="u-sub" style="white-space:normal;">'+course.avaliacaoFinal.length+' questões · mínimo de '+Math.round((course.avaliacaoFinalMinPct||course.checkpointMinPct)*100)+'%'+(passed?'':(IS_MOBILE?' · obrigatória para concluir o curso':' · obrigatória para o certificado'))+'</div>'+courseModCompleteStampHtml(passed)+'</div>' +
     '</div>';
   }
 
   const certReady = allDone && (!course.avaliacaoFinal || prog.finalExamPassed);
-  if (certReady) {
+  if (certReady && IS_MOBILE) {
+    html += '<div style="padding:0 20px;margin-top:6px;"><div class="bonus-badge">✅ Treinamento concluído.'+(IS_ANDROID?'':' O certificado é emitido somente por computador.')+'</div></div>';
+  } else if (certReady) {
     // Certificado pago (R$ 50,00): estado vem da tabela certificates. Quem já emitiu antes da
     // cobrança (prog.certIssued sem pedido registrado) continua podendo baixar de novo.
     loadCertRow(course.id);
@@ -9323,6 +9342,7 @@ function loadCertRow(courseId, force){
     });
 }
 function requestCertificate(course, fullName, cpf){
+  if (IS_MOBILE) return;
   if (!sb || !cloudUser) { certMsg = "Entre com sua conta para solicitar o certificado."; render(); return; }
   if (certBusy) return;
   certBusy = true; certMsg = null; render();
@@ -9361,6 +9381,7 @@ function certVerifyUrl(code){
   return location.origin + "/validar.html?c=" + encodeURIComponent(code);
 }
 function renderCourseCertPay(){
+  if (IS_MOBILE) { currentScreen = "courseMenu"; renderCourseMenu(); return; }
   const course = COURSE_BY_ID[activeCourseId];
   if (!course) { currentScreen = "courseHub"; render(); return; }
   let html = renderTopbar();
@@ -9429,6 +9450,7 @@ function isValidCpf(str){
 }
 let certCpfMsg = null;
 function renderCourseCertCpf(){
+  if (IS_MOBILE) { currentScreen = "courseMenu"; renderCourseMenu(); return; }
   let html = renderTopbar();
   html += '<div class="hero">' +
     '<div class="eyebrow">🏆 Emitir certificado</div>' +
@@ -9754,6 +9776,7 @@ function horasExtenso(n){
   return (n >= 0 && n < NUM_EXTENSO_PT.length) ? NUM_EXTENSO_PT[n] : String(n);
 }
 function generateCourseCertificate(certRow){
+  if (IS_MOBILE) return;
   if (typeof window.jspdf === "undefined" || !window.jspdf.jsPDF) {
     alert("Não foi possível gerar o PDF agora (biblioteca de geração não carregou — verifique sua conexão com a internet e tente novamente).");
     return;
